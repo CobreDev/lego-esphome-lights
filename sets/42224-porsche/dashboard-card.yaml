@@ -1,0 +1,90 @@
+# Home Assistant dashboard card for the Porsche lights.
+# Needs Mushroom cards (HACS). Add it with Edit dashboard > Add card >
+# Manual, then paste this.
+#
+# Entity IDs come from the device's friendly name ("Rexy Porsche" ->
+# rexy_porsche_). If yours differ (e.g. HA added an area prefix), do a
+# find-and-replace on "rexy_porsche_".
+type: vertical-stack
+cards:
+  - type: heading
+    heading: Rexy Porsche
+    heading_style: title
+    icon: mdi:car-sports
+  - type: custom:mushroom-light-card
+    entity: light.rexy_porsche_headlights
+    name: Headlights
+    icon: mdi:car-light-high
+    show_brightness_control: true
+    collapsible_controls: false
+  - type: horizontal-stack
+    cards:
+      - type: custom:mushroom-light-card
+        entity: light.rexy_porsche_id_lights
+        name: ID Lights
+        icon: mdi:car-light-dimmed
+        show_brightness_control: true
+        collapsible_controls: false
+        layout: vertical
+      - type: custom:mushroom-light-card
+        entity: light.rexy_porsche_tail_light
+        name: Tail Light
+        icon: mdi:car-light-fog
+        show_brightness_control: true
+        collapsible_controls: false
+        layout: vertical
+  - type: horizontal-stack
+    cards:
+      - type: custom:mushroom-template-card
+        entity: switch.rexy_porsche_brake
+        primary: Brake
+        secondary: "{{ 'On' if is_state(entity, 'on') else 'Off' }}"
+        icon: mdi:car-brake-alert
+        color: "{{ 'red' if is_state(entity, 'on') else 'grey' }}"
+        tap_action:
+          action: toggle
+        icon_tap_action:
+          action: toggle
+      - type: custom:mushroom-template-card
+        entity: button.rexy_porsche_flash_headlights
+        primary: Flash
+        secondary: "{{ states('select.rexy_porsche_flash_style') }}"
+        icon: mdi:car-light-alert
+        color: red
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.rexy_porsche_flash_headlights
+        icon_tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.rexy_porsche_flash_headlights
+  - type: horizontal-stack
+    cards:
+      - type: custom:mushroom-template-card
+        primary: All On
+        icon: mdi:lightbulb-group
+        color: amber
+        tap_action:
+          action: perform-action
+          perform_action: light.turn_on
+          target:
+            entity_id:
+              - light.rexy_porsche_headlights
+              - light.rexy_porsche_id_lights
+              - light.rexy_porsche_tail_light
+      - type: custom:mushroom-template-card
+        primary: All Off
+        icon: mdi:lightbulb-group-off
+        color: grey
+        tap_action:
+          action: perform-action
+          perform_action: homeassistant.turn_off
+          target:
+            entity_id:
+              - light.rexy_porsche_headlights
+              - light.rexy_porsche_id_lights
+              - light.rexy_porsche_tail_light
+              - switch.rexy_porsche_brake

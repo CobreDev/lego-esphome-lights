@@ -1,0 +1,136 @@
+# Starter config for a new set: lego-esphome-lights
+# https://github.com/CobreDev/lego-esphome-lights
+#
+# Copy this file, rename it (e.g. my-plane-lights.yaml), then:
+#   1. Change name / friendly_name below.
+#   2. Set the AW9523 pin for each LED in the output: section.
+#   3. Group pins into lights in the "steady" and "strobe" lambdas.
+#   4. Set the current caps for your LEDs (see README, "Current limits").
+#
+# Out of the box this gives two Home Assistant lights:
+#   Lights  - steady, dimmable (e.g. nav lights, cabin, headlights)
+#   Strobe  - double-flash pattern while on (e.g. anti-collision strobes)
+# Delete whichever you don't need, or copy a block to add more groups.
+
+substitutions:
+  name: my-set-lights
+  friendly_name: My Set
+  # Max current per LED as a fraction of 255 (~37 mA).
+  # 0.39 = ~15 mA, a safe continuous level for typical pre-wired 0805 LEDs.
+  steady_cap: "0.39"
+  strobe_cap: "0.39"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32-c3-devkitm-1   # ESP32-C3 Zero; change for other boards
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://CobreDev/lego-esphome-lights
+    components: [aw9523_led]
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${friendly_name} Fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+i2c:
+  sda: GPIO5
+  scl: GPIO6
+  frequency: 400kHz
+
+aw9523_led:
+  id: aw
+  address: 0x58
+  # current_limit: 25   # optional global limit: 100 (default), 75, 50 or 25 %
+
+# ---------------------------------------------------------------------------
+# One output per LED. Pins are the numbers printed on the AW9523 board (0-15).
+# Each LED: anode (+) to a VIN pad, cathode (-) to its pin. No resistors.
+# ---------------------------------------------------------------------------
+output:
+  - { platform: aw9523_led, id: led_a, pin: 0 }
+  - { platform: aw9523_led, id: led_b, pin: 1 }
+  - { platform: aw9523_led, id: led_c, pin: 2 }
+  - { platform: aw9523_led, id: led_d, pin: 3 }
+
+  # Virtual outputs that the Home Assistant lights drive
+  - platform: template
+    id: steady_virtual
+    type: float
+    write_action:
+      - lambda: |-
+          // Steady group: list every LED in this group
+          for (auto *o : {id(led_a), id(led_b)}) {
+            o->set_level(state * ${steady_cap}f);
+          }
+
+  - platform: template
+    id: strobe_virtual
+    type: float
+    write_action:
+      - lambda: id(strobe_level) = state;
+
+globals:
+  - { id: strobe_level, type: float, initial_value: "0" }
+
+light:
+  - platform: monochromatic
+    name: Lights
+    output: steady_virtual
+    default_transition_length: 300ms
+    restore_mode: RESTORE_DEFAULT_OFF
+
+  - platform: monochromatic
+    name: Strobe
+    output: strobe_virtual
+    default_transition_length: 0s
+    restore_mode: RESTORE_DEFAULT_OFF
+
+number:
+  - platform: template
+    name: Strobe period
+    id: strobe_period
+    min_value: 500
+    max_value: 3000
+    step: 100
+    initial_value: 1200
+    unit_of_measurement: ms
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: slider
+
+# Strobe pattern runs on the ESP32: flash 50 ms, off 80 ms, flash 50 ms,
+# then dark for the rest of the period.
+interval:
+  - interval: 10ms
+    then:
+      - lambda: |-
+          uint32_t period = (uint32_t) id(strobe_period).state;
+          if (period < 300) period = 300;
+          uint32_t t = millis() % period;
+          bool on = (t < 50) || (t >= 130 && t < 180);
+          float v = on ? id(strobe_level) * ${strobe_cap}f : 0.0f;
+          // Strobe group: list every LED in this group
+          for (auto *o : {id(led_c), id(led_d)}) {
+            o->set_level(v);
+          }

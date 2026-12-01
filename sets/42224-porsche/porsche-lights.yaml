@@ -1,0 +1,361 @@
+# LEGO 42224 Porsche lighting (example set for lego-esphome-lights)
+# https://github.com/CobreDev/lego-esphome-lights
+#
+# ESP32-C3 Zero + Adafruit AW9523 (constant-current LED mode)
+#
+#   Left headlight   pins 1, 2, 3, 4
+#   Right headlight  pins 0, 11, 10, 9
+#   Amber ID lights  pin 5 (left), pin 6 (right)
+#   Tail/brake bar   pin 8
+#   I2C              SDA GPIO5, SCL GPIO6
+#
+# The aw9523_led component is pulled from GitHub (see external_components).
+# Secrets needed in secrets.yaml: wifi_ssid, wifi_password,
+# api_encryption_key, ota_password, fallback_ap_password.
+
+substitutions:
+  name: porsche-lights
+  friendly_name: Rexy Porsche
+  # Hard current caps (fraction of 255 = ~37 mA). These protect the LEDs,
+  # so they live here, not in Home Assistant.
+  hl_cap: "0.39"    # 100 -> ~15 mA per white LED at 100% slider
+  id_cap: "0.39"    # 100 -> ~15 mA per amber LED
+  tail_cap: "0.35"  # ~90 -> ~13 mA: tail light slider tops out here
+  brake_cap: "1.0"  # 255 -> ~37 mA: brake always goes to full
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+external_components:
+  - source: github://CobreDev/lego-esphome-lights
+    components: [aw9523_led]
+  # Or, if you copied components/ next to this file:
+  # - source:
+  #     type: local
+  #     path: components
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Porsche Lights Fallback"
+    password: !secret fallback_ap_password
+
+captive_portal:
+
+i2c:
+  sda: GPIO5
+  scl: GPIO6
+  frequency: 400kHz
+
+aw9523_led:
+  id: aw
+  address: 0x58
+
+# ---------------------------------------------------------------------------
+# Raw AW9523 channels (not exposed to HA directly)
+# ---------------------------------------------------------------------------
+output:
+  - { platform: aw9523_led, id: hl_l1, pin: 1 }
+  - { platform: aw9523_led, id: hl_l2, pin: 2 }
+  - { platform: aw9523_led, id: hl_l3, pin: 3 }
+  - { platform: aw9523_led, id: hl_l4, pin: 4 }
+  - { platform: aw9523_led, id: hl_r1, pin: 0 }
+  - { platform: aw9523_led, id: hl_r2, pin: 11 }
+  - { platform: aw9523_led, id: hl_r3, pin: 10 }
+  - { platform: aw9523_led, id: hl_r4, pin: 9 }
+  - { platform: aw9523_led, id: id_left, pin: 5 }
+  - { platform: aw9523_led, id: id_right, pin: 6 }
+  - { platform: aw9523_led, id: tail_out, pin: 8 }
+
+  # Virtual outputs the HA lights drive. They just record the level and
+  # let the scripts / interval decide what actually reaches the LEDs.
+  - platform: template
+    id: headlights_virtual
+    type: float
+    write_action:
+      - lambda: |-
+          id(hl_state) = state;
+          id(apply_headlights).execute();
+
+  - platform: template
+    id: id_virtual
+    type: float
+    write_action:
+      - lambda: id(id_state) = state;
+
+  - platform: template
+    id: tail_virtual
+    type: float
+    write_action:
+      - lambda: |-
+          id(tail_state) = state;
+          id(apply_tail).execute();
+
+globals:
+  - { id: hl_state, type: float, initial_value: "0" }
+  - { id: hl_override, type: float, initial_value: "-1" }  # -1 = no flash running
+  - { id: flash_base, type: float, initial_value: "1" }
+  - { id: id_state, type: float, initial_value: "0" }
+  - { id: tail_state, type: float, initial_value: "0" }
+  - { id: brake_on, type: bool, initial_value: "false" }
+
+# ---------------------------------------------------------------------------
+# Home Assistant entities
+# ---------------------------------------------------------------------------
+light:
+  - platform: monochromatic
+    name: Headlights
+    id: headlights
+    output: headlights_virtual
+    default_transition_length: 300ms
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: mdi:car-light-high
+
+  - platform: monochromatic
+    name: ID lights
+    id: id_lights
+    output: id_virtual
+    default_transition_length: 300ms
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: mdi:car-light-dimmed
+
+  - platform: monochromatic
+    name: Tail light
+    id: tail_light
+    output: tail_virtual
+    default_transition_length: 300ms
+    restore_mode: RESTORE_DEFAULT_OFF
+    icon: mdi:car-light-fog
+
+button:
+  - platform: template
+    name: Flash headlights
+    icon: mdi:car-light-alert
+    on_press:
+      - script.execute: flash_headlights
+
+  - platform: restart
+    name: Restart
+    entity_category: diagnostic
+
+switch:
+  - platform: template
+    name: Brake
+    id: brake
+    icon: mdi:car-brake-alert
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    turn_on_action:
+      - lambda: |-
+          id(brake_on) = true;
+          id(apply_tail).execute();
+    turn_off_action:
+      - lambda: |-
+          id(brake_on) = false;
+          id(apply_tail).execute();
+
+# Pattern settings: adjustable in HA, saved on the ESP32, no reflash needed
+select:
+  - platform: template
+    name: Flash style
+    id: flash_style
+    options:
+      - Race dip       # full beam stays on, dims briefly (GT race cars)
+      - Pass flash     # pulses up to full from the current level (road style)
+    initial_option: Race dip
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    icon: mdi:car-light-alert
+
+  - platform: template
+    name: ID light mode
+    id: id_mode
+    options:
+      - Steady
+      - Alternate
+      - Blink together
+    initial_option: Steady
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    icon: mdi:car-light-dimmed
+
+number:
+  # Master ceiling for all 8 headlight LEDs, including flashes.
+  # Scales everything below the hard hl_cap; 100% = hl_cap.
+  - platform: template
+    name: Headlight master brightness
+    id: hl_master
+    icon: mdi:brightness-6
+    min_value: 5
+    max_value: 100
+    step: 5
+    initial_value: 100
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    mode: slider
+    on_value:
+      - script.execute: apply_headlights
+
+  - platform: template
+    name: Flash count
+    id: flash_count
+    min_value: 1
+    max_value: 10
+    step: 1
+    initial_value: 4
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: slider
+
+  - platform: template
+    name: Flash pulse length
+    id: flash_pulse_ms
+    min_value: 20
+    max_value: 500
+    step: 10
+    initial_value: 80
+    unit_of_measurement: ms
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: slider
+
+  - platform: template
+    name: Flash gap length
+    id: flash_gap_ms
+    min_value: 20
+    max_value: 500
+    step: 10
+    initial_value: 80
+    unit_of_measurement: ms
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: slider
+
+  - platform: template
+    name: Flash dip level
+    id: flash_dip_pct
+    min_value: 0
+    max_value: 90
+    step: 5
+    initial_value: 10
+    unit_of_measurement: "%"
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: slider
+
+  - platform: template
+    name: ID blink period
+    id: id_blink_ms
+    min_value: 200
+    max_value: 5000
+    step: 100
+    initial_value: 2000
+    unit_of_measurement: ms
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    mode: slider
+
+# ---------------------------------------------------------------------------
+# Logic (runs on the ESP32, so timing stays crisp regardless of Wi-Fi)
+# ---------------------------------------------------------------------------
+script:
+  # Push the current headlight level (or flash override) to all 8 LEDs
+  - id: apply_headlights
+    mode: queued
+    max_runs: 5
+    then:
+      - lambda: |-
+          const float cap = ${hl_cap}f;
+          float v = id(hl_override) >= 0.0f ? id(hl_override) : id(hl_state);
+          v *= cap * id(hl_master).state / 100.0f;
+          for (auto *o : {id(hl_l1), id(hl_l2), id(hl_l3), id(hl_l4),
+                          id(hl_r1), id(hl_r2), id(hl_r3), id(hl_r4)}) {
+            o->set_level(v);
+          }
+
+  - id: apply_tail
+    mode: queued
+    max_runs: 5
+    then:
+      - lambda: |-
+          if (id(brake_on))
+            id(tail_out)->set_level(${brake_cap}f);
+          else
+            id(tail_out)->set_level(id(tail_state) * ${tail_cap}f);
+
+  # Flash sequence. Each cycle = pulse phase, then gap phase.
+  #   Race dip:   pulse = dip to (dip level x current), gap = back to current
+  #   Pass flash: pulse = full beam, gap = back to current (off if lights off)
+  # If the headlights are off, Race dip runs from full beam and ends off.
+  - id: flash_headlights
+    mode: restart
+    then:
+      - lambda: |-
+          id(flash_base) = id(hl_state) > 0.001f ? id(hl_state) : 1.0f;
+      - repeat:
+          count: !lambda "return (int) id(flash_count).state;"
+          then:
+            - lambda: |-
+                auto idx = id(flash_style).active_index();
+                bool pass = idx.has_value() && *idx == 1;
+                id(hl_override) = pass ? 1.0f
+                                       : id(flash_base) * id(flash_dip_pct).state / 100.0f;
+                id(apply_headlights).execute();
+            - delay: !lambda "return (uint32_t) id(flash_pulse_ms).state;"
+            - lambda: |-
+                auto idx = id(flash_style).active_index();
+                bool pass = idx.has_value() && *idx == 1;
+                id(hl_override) = pass ? id(hl_state) : id(flash_base);
+                id(apply_headlights).execute();
+            - delay: !lambda "return (uint32_t) id(flash_gap_ms).state;"
+      - lambda: |-
+          id(hl_override) = -1.0f;
+          id(apply_headlights).execute();
+
+interval:
+  # ID light patterns. Steady follows the HA light; the others blink at
+  # the ID blink period using the HA light's brightness.
+  - interval: 20ms
+    then:
+      - lambda: |-
+          const float cap = ${id_cap}f;
+          float s = id(id_state) * cap;
+          auto idx = id(id_mode).active_index();
+          int mode = idx.has_value() ? (int) *idx : 0;
+          uint32_t period = (uint32_t) id(id_blink_ms).state;
+          if (period < 1) period = 1;
+          bool phase = ((millis() / period) % 2) == 0;
+          float l = s, r = s;
+          if (mode == 1) {          // Alternate
+            l = phase ? s : 0.0f;
+            r = phase ? 0.0f : s;
+          } else if (mode == 2) {   // Blink together
+            l = r = phase ? s : 0.0f;
+          }
+          id(id_left)->set_level(l);
+          id(id_right)->set_level(r);

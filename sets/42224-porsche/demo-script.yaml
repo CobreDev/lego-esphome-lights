@@ -1,0 +1,36 @@
+# "Wake up" demo: turns everything off, then fades in the tail light,
+# the ID lights and the headlights in turn (~10 s total).
+# Add it under Settings > Automations & scenes > Scripts > Add script >
+# Edit in YAML.
+alias: Porsche demo mode
+icon: mdi:car-sports
+mode: restart
+sequence:
+  - action: homeassistant.turn_off
+    target:
+      entity_id:
+        - light.rexy_porsche_headlights
+        - light.rexy_porsche_id_lights
+        - light.rexy_porsche_tail_light
+        - switch.rexy_porsche_brake
+  - delay: 1
+  - action: light.turn_on
+    target:
+      entity_id: light.rexy_porsche_tail_light
+    data:
+      brightness_pct: 100
+      transition: 3
+  - delay: 2
+  - action: light.turn_on
+    target:
+      entity_id: light.rexy_porsche_id_lights
+    data:
+      brightness_pct: 100
+      transition: 3
+  - delay: 2
+  - action: light.turn_on
+    target:
+      entity_id: light.rexy_porsche_headlights
+    data:
+      brightness_pct: 100
+      transition: 4
