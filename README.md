@@ -49,8 +49,9 @@ Listings change, so buy by spec.
 
 ![Wiring diagram](docs/wiring.svg)
 
-- ESP32 to AW9523: 3V3 → VIN, GND → GND, GPIO 5 → SDA, GPIO 6 → SCL.
-  Header pads or STEMMA QT port, either works.
+- ESP32 to AW9523: plug a STEMMA QT pigtail into either QT port on the
+  AW9523 and solder the other end to the C3: VIN → 3V3, GND → GND,
+  SDA → GPIO 5, SCL → GPIO 6. (The VIN/GND/SDA/SCL header pads work too.)
 - Each LED: anode (+) to a VIN pad, cathode (−) to its own pin. There's a
   VIN pad next to every pin.
 - One LED per pin. Don't put LEDs in parallel on a pin. Anodes can share a
