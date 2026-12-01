@@ -11,7 +11,7 @@
 #
 # The aw9523_led component is pulled from GitHub (see external_components).
 # Secrets needed in secrets.yaml: wifi_ssid, wifi_password,
-# api_encryption_key, ota_password, fallback_ap_password.
+# api_encryption_key, fallback_ap_password.
 
 substitutions:
   name: porsche-lights
@@ -48,7 +48,7 @@ api:
 
 ota:
   - platform: esphome
-    password: !secret ota_password
+    encryption:   # reuses the api: encryption key
 
 wifi:
   ssid: !secret wifi_ssid
